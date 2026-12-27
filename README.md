@@ -1,178 +1,284 @@
+<div align="center">
+
 # ✈️ TripMate AI
 
-**A LangGraph-powered multi-agent travel planner with dynamic Supervisor routing, input Guardrails, Model Context Protocol (MCP) tool servers, PostgreSQL checkpointing, Human-in-the-Loop (HITL) approval, and a FastAPI web UI with PDF export.**
+**Plan smarter trips with a team of AI agents that check your request, gather live travel data, pause for your approval, and export a polished PDF itinerary.**
 
-![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)
-![FastAPI](https://img.shields.io/badge/FastAPI-0.136.3-009688?logo=fastapi&logoColor=white)
-![LangGraph](https://img.shields.io/badge/LangGraph-1.2.2-1C3C3C)
-![MCP](https://img.shields.io/badge/MCP-1.28.1-6E56CF)
-![PostgreSQL](https://img.shields.io/badge/PostgreSQL-Checkpointer-4169E1?logo=postgresql&logoColor=white)
-![Groq](https://img.shields.io/badge/LLM-Groq%20Llama%203.3%2070B-F55036)
-![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)
+[![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?style=for-the-badge&logo=python&logoColor=white)](https://www.python.org/)
+[![FastAPI](https://img.shields.io/badge/FastAPI-0.136.3-009688?style=for-the-badge&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
+[![LangGraph](https://img.shields.io/badge/LangGraph-1.2.2-1C3C3C?style=for-the-badge)](https://github.com/langchain-ai/langgraph)
+[![MCP](https://img.shields.io/badge/MCP-1.28.1-6E56CF?style=for-the-badge)](https://modelcontextprotocol.io/)
+[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-Checkpointer-4169E1?style=for-the-badge&logo=postgresql&logoColor=white)](https://www.postgresql.org/)
+[![Groq](https://img.shields.io/badge/Groq-Llama%203.3%2070B-F55036?style=for-the-badge)](https://groq.com/)
+[![License](https://img.shields.io/badge/License-Apache%202.0-2F81F7?style=for-the-badge)](./LICENSE)
 
----
+[How It Works](#-how-it-works) • [Diagrams](#-architecture-diagrams) • [Agents & Tools](#-agents--mcp-tools) • [Quick Start](#-quick-start) • [API](#-api-reference) • [Docker](#-docker)
 
-## 📖 Overview
-
-**TripMate AI** coordinates a team of specialized AI agents to turn a natural-language travel request into a structured, budget-aware itinerary that pauses for human review before finalizing.
-
-Instead of running every tool on every prompt, a **Supervisor Agent** first validates the request with an **input guardrail**, extracts structured trip constraints, and routes work only to the specialist agents needed for that query. Specialist agents pull live context through **MCP servers** (AviationStack, Tavily, and a custom OpenWeather `FastMCP` server). Before generating the final 7-section plan, the graph uses LangGraph's `interrupt()` backed by **PostgreSQL checkpointing** so the user can approve the draft or request revisions with feedback.
-
-An editable architecture diagram covering the progression of the system (`Part-1: Simple Without MCP`, `Part-2: using MCP`, and `Part-3: with Supervisor Agent + Guardrails + HITL`) is included in [`demo.excalidraw`](./demo.excalidraw).
+</div>
 
 ---
 
-## ✨ Key Features
+## 💡 What Is TripMate AI?
 
-- **🛡️ Input Guardrails**: Screens incoming prompts to allow travel-related requests (destinations, flights, hotels, weather, budgets, visas, transport, food, packing, itineraries) and block clearly unrelated, harmful, or illegal requests. Fails open on transient JSON parsing errors so valid requests aren't dropped.
-- **🧭 Dynamic Supervisor Routing**: Extracts structured trip constraints (`destination`, `origin`, `duration`, `budget`, `travel_style`, `special_preferences`) and selects only the relevant specialist agents while always including `itinerary_agent`. Falls back to the full 5-agent workflow if parsing fails.
-- **🔌 Multi-Server MCP Integration**: Connects to three independent MCP servers—remote `streamable_http` (Tavily) and local `stdio` subprocesses (AviationStack via `uvx` and the bundled OpenWeather `FastMCP` server). Each tool lookup targets only the requested server, so one failing integration doesn't crash the others.
-- **👤 Human-in-the-Loop (HITL) Approval**: Uses LangGraph `interrupt()` and `Command(resume=...)` to pause execution after drafting the itinerary. Users can either approve the draft for polishing or reject it with revision feedback.
-- **💾 Persistent PostgreSQL Checkpointing**: Stores graph state per `thread_id` using `PostgresSaver` so paused workflows survive across requests and can be resumed reliably.
-- **🎨 Modern Web Interface**: Responsive dark-mode FastAPI + Jinja2 frontend featuring quick-prompt presets, `Ctrl+Enter` submission, live Supervisor routing badges, Markdown rendering (`marked`), one-click copy, and client-side A4 PDF export (`html2pdf.js`).
-- **🛡️ Graceful Fallbacks**: If AviationStack, Tavily, or OpenWeather is unreachable or misconfigured, the corresponding agent degrades gracefully with clearly labeled fallback guidance instead of aborting the whole itinerary.
+**TripMate AI** is a full-stack multi-agent travel planner built with **LangGraph**, **MCP (Model Context Protocol)**, **Groq**, **PostgreSQL**, and **FastAPI**.
+
+Give it a single prompt like:
+
+> *"Plan a 7-day Japan trip from Dhaka including flights, hotels, and sightseeing under 2 lakhs."*
+
+And here is what happens behind the scenes in plain English:
+
+1. **Checks safety & relevance** — An input guardrail rejects off-topic or harmful requests right away.
+2. **Picks only the agents needed** — A Supervisor agent reads your prompt, pulls out constraints (destination, budget, duration, style), and chooses the right specialists.
+3. **Fetches live travel context** — Specialists talk to three independent MCP servers for airport/airline data, hotels, and weather.
+4. **Builds a draft & pauses for you** — Instead of blindly returning a final answer, the workflow saves its state to PostgreSQL and waits for you to **approve** or **request changes**.
+5. **Polishes & exports** — Once you review it, the final agent writes a structured 7-section plan you can **copy** or **download as a PDF**.
 
 ---
 
-## 🏗️ Architecture
+## 🌟 Core Features
+
+| Feature | Why It Matters |
+| --- | --- |
+| **🛡️ Input Guardrails** | Blocks unrelated, harmful, or illegal prompts before spending tool calls. Fails open on temporary JSON parsing errors so valid trips still go through. |
+| **🧭 Dynamic Supervisor** | Chooses only the specialists needed for each prompt instead of running everything blindly. Always includes `itinerary_agent` and falls back to all 5 agents if parsing fails. |
+| **🔌 Multi-Server MCP** | Combines a remote HTTP MCP server (Tavily) with local `stdio` MCP servers (AviationStack + a custom OpenWeather `FastMCP` server). Each server loads in isolation. |
+| **👤 Human-in-the-Loop** | Uses LangGraph `interrupt()` and `Command(resume=...)` so you stay in control before the final plan is produced. |
+| **💾 PostgreSQL Memory** | Checkpoints every step per `thread_id` with `PostgresSaver`, so paused reviews survive across API calls. |
+| **🧯 Graceful Fallbacks** | If any external MCP tool fails or lacks data, that agent returns clearly labeled fallback advice instead of crashing the whole plan. |
+| **🎨 Clean Web UI & PDF** | Dark-mode responsive interface with quick prompts, `Ctrl + Enter` submit, active agent chips, Markdown rendering, one-click Copy, and A4 PDF export. |
+
+---
+
+## 🗺️ Architecture Diagrams
+
+### 1. High-Level System Architecture
+
+How the browser, backend, LLM, database, and external MCP tool servers connect together.
+
+```mermaid
+flowchart LR
+    subgraph Client["Frontend (Browser)"]
+        UI["TripMate Web UI (HTML, CSS, JS)"]
+    end
+
+    subgraph Server["FastAPI Backend (app.py)"]
+        API["REST API + Static Assets"]
+    end
+
+    subgraph Brain["LangGraph Workflow (backend.py)"]
+        Graph["Supervisor + 5 Specialists + HITL"]
+        LLM["Groq LLM (llama-3.3-70b-versatile)"]
+        DB["PostgreSQL (PostgresSaver)"]
+    end
+
+    subgraph Tools["MCP Layer (mcp_client.py)"]
+        MCP["MultiServerMCPClient"]
+        T["Tavily MCP (streamable_http)"]
+        A["AviationStack MCP (stdio via uvx)"]
+        W["Weather MCP (stdio FastMCP)"]
+    end
+
+    UI -->|"HTTP JSON"| API
+    API -->|"run / resume"| Graph
+    Graph <--> LLM
+    Graph <-->|"checkpoints"| DB
+    Graph --> MCP
+    MCP --> T
+    MCP --> A
+    MCP --> W
+```
+
+---
+
+### 2. End-to-End Request Flow (2-Step HITL)
+
+Every trip runs in **two clean steps**: generate a draft, then approve or revise it.
+
+```mermaid
+sequenceDiagram
+    actor User
+    participant UI as Web UI
+    participant API as FastAPI (app.py)
+    participant LG as LangGraph (backend.py)
+    participant MCP as MCP Servers
+    participant DB as PostgreSQL
+
+    User->>UI: Enter travel prompt
+    UI->>API: POST /api/travel
+    API->>LG: run_travel_agent(message, thread_id)
+    LG->>LG: Guardrail + Supervisor routing
+
+    alt Request blocked by guardrail
+        LG-->>API: guardrail_allowed = false + reason
+        API-->>UI: Show blocked badge & message
+    else Valid travel request
+        LG->>MCP: Call only selected tools
+        MCP-->>LG: Airports, hotels, weather
+        LG->>LG: Analyze budget & build draft itinerary
+        LG->>DB: Save checkpoint at interrupt()
+        LG-->>API: Draft + requires_approval = true
+        API-->>UI: Show Execution Plan + Draft + Review Card
+
+        User->>UI: Click Approve or Revise with feedback
+        UI->>API: POST /api/travel/approve
+        API->>LG: resume_travel_agent(thread_id, approved, feedback)
+        LG->>DB: Load paused checkpoint
+        LG->>LG: final_agent writes 7-section plan
+        LG-->>API: Final polished travel plan
+        API-->>UI: Render Markdown (Copy / Download PDF)
+    end
+```
+
+---
+
+### 3. LangGraph Routing & Decision Flow
+
+The Supervisor picks a subset of agents while keeping a fixed logical order (`flight` → `hotel` → `weather` → `budget` → `itinerary`). Dashed lines show how unselected agents are skipped automatically.
 
 ```mermaid
 flowchart TD
-    User["User Request (Web UI / POST /api/travel)"] --> Sup["supervisor_agent\n(Guardrail + Constraint Extraction + Routing)"]
-    Sup -->|"guardrail_allowed = false"| Blocked["guardrail_blocked_agent"]
-    Blocked --> End1(("END"))
+    Start(("START")) --> Sup["supervisor"]
 
-    Sup -->|"selected agents in order"| F["flight_agent\n(AviationStack MCP)"]
-    F --> H["hotel_agent\n(Tavily MCP)"]
-    H --> W["weather_agent\n(Custom OpenWeather MCP)"]
-    W --> B["budget_agent\n(Cost & Feasibility Analysis)"]
-    B --> I["itinerary_agent\n(Draft Plan Synthesis)"]
+    Sup -->|"Blocked"| Block["guardrail_blocked"]
+    Block --> End1(("END"))
 
-    Sup -.->|"skips unselected agents"| H
-    Sup -.->|"skips unselected agents"| W
-    Sup -.->|"skips unselected agents"| B
-    Sup -.->|"skips unselected agents"| I
+    Sup -->|"Allowed"| F["flight_agent"]
+    Sup -.->|"skip"| H["hotel_agent"]
+    Sup -.->|"skip"| W["weather_agent"]
+    Sup -.->|"skip"| B["budget_agent"]
+    Sup -.->|"skip"| I["itinerary_agent"]
 
-    I --> HITL["human_approval_agent\n(LangGraph interrupt() + PostgresSaver)"]
-    HITL -->|"POST /api/travel/approve\nCommand(resume=...)"| Final["final_agent\n(7-Section Final Travel Plan)"]
+    F --> H
+    F -.->|"skip"| W
+    H --> W
+    H -.->|"skip"| B
+    W --> B
+    W -.->|"skip"| I
+    B --> I
+
+    I --> HITL["human_approval (interrupt)"]
+    HITL -->|"Command(resume)"| Final["final_agent"]
     Final --> End2(("END"))
 ```
 
-> **Note:** Routing is strictly ordered (`flight_agent` → `hotel_agent` → `weather_agent` → `budget_agent` → `itinerary_agent`), and any agent omitted by the Supervisor is skipped dynamically via conditional edges.
+---
+
+### 4. Shared `TravelState` Lifecycle
+
+All nodes read from and update one shared `TravelState` object (17 fields total), which PostgreSQL saves at every step.
+
+```mermaid
+flowchart LR
+    subgraph Input["1. Input"]
+        A1["user_query, messages"]
+    end
+
+    subgraph Supervisor["2. Supervisor"]
+        A2["guardrail_allowed, guardrail_reason"]
+        A3["selected_agents, trip_constraints"]
+        A4["supervisor_reasoning"]
+    end
+
+    subgraph Specialists["3. Specialists"]
+        A5["flight_results, hotel_results"]
+        A6["weather_results, budget_results"]
+    end
+
+    subgraph Review["4. Draft & HITL"]
+        A7["itinerary, approval_request"]
+        A8["approved, human_feedback"]
+    end
+
+    subgraph Output["5. Output"]
+        A9["final_response, llm_calls"]
+    end
+
+    Input --> Supervisor --> Specialists --> Review --> Output
+```
+
+> **Bonus visual:** [`demo.excalidraw`](./demo.excalidraw) includes conceptual diagrams showing how this design evolved across **Part-1** (without MCP), **Part-2** (with MCP), and **Part-3** (with Supervisor, Guardrails & HITL). The Mermaid diagrams above reflect the exact code implemented in this repository.
 
 ---
 
-## 🤖 Specialist Agents & MCP Servers
+## 🤖 Agents & MCP Tools
 
-### LangGraph Nodes (`backend.py`)
+### Specialist Nodes (`backend.py`)
 
-| Node | Role | Data Source / Tool |
-| --- | --- | --- |
-| `supervisor` | Runs input guardrail check, extracts `trip_constraints`, selects required agents, and records reasoning | Groq LLM (`llama-3.3-70b-versatile`) |
-| `guardrail_blocked` | Returns the refusal reason for blocked requests and terminates the graph | State pass-through |
-| `flight_agent` | Recommends departure/arrival airports, airlines, flight duration, estimated airfare range, peak-season warnings, and booking tips | AviationStack MCP (`list_airports`, `list_airlines`) + Groq LLM |
-| `hotel_agent` | Searches accommodation options matching the user's travel request (falls back to non-live advice on error) | Tavily MCP (`tavily_search`) |
-| `weather_agent` | Extracts destination city and retrieves current weather plus the next 5 three-hour forecast entries | `extract_destination()` + Custom Weather MCP (`get_current_weather`, `get_forecast`) |
-| `budget_agent` | Estimates cost categories, flags budget risks, suggests savings, and evaluates overall feasibility | Groq LLM (synthesizes upstream results) |
-| `itinerary_agent` | Combines selected specialist outputs into a practical draft itinerary ready for human review | Groq LLM |
-| `human_approval` | Pauses execution with `interrupt()` and waits for `{ approved, feedback }` | LangGraph `PostgresSaver` checkpoint |
-| `final_agent` | Produces the final formatted 7-section plan, incorporating human feedback when revisions are requested | Groq LLM |
+| Node | What It Does | Powered By | If External Data Fails |
+| --- | --- | --- | --- |
+| `supervisor` | Checks safety/relevance, extracts trip constraints, picks needed agents, explains why | Groq (`llama-3.3-70b-versatile`) | Guardrail fails open; routing falls back to all 5 agents |
+| `guardrail_blocked` | Returns the refusal message and ends the workflow immediately | State pass-through | Default TripMate travel-only message |
+| `flight_agent` | Suggests airports, airlines, duration, airfare range, peak warnings & booking tips | AviationStack MCP + Groq | Returns unavailable note without crashing |
+| `hotel_agent` | Finds hotel options matching the user's prompt | Tavily MCP (`tavily_search`) | Tells LLM to give non-live neighborhood advice |
+| `weather_agent` | Extracts destination city and fetches current weather + next 5 three-hour forecasts | `extract_destination()` + Weather MCP | Returns general seasonal travel guidance |
+| `budget_agent` | Breaks down estimated cost categories, risk areas, savings tips & feasibility | Groq (reads upstream results) | Clearly labels prices as approximate |
+| `itinerary_agent` | Combines selected specialist outputs into a review-ready draft itinerary | Groq | Uses whatever upstream data succeeded |
+| `human_approval` | Pauses execution with `interrupt()` and returns the draft for review | LangGraph + PostgreSQL | — |
+| `final_agent` | Writes the final 7-section plan and applies human feedback if revised | Groq | Notes when live ticket pricing is unavailable |
 
-### Final Output Structure
+### The 7 Sections of Every Final Plan
 
-The finalized response is formatted into 7 sections:
-1. Trip Summary
-2. Flight Information
-3. Hotel Suggestions
-4. Weather Information
-5. Day-by-Day Itinerary
-6. Estimated Budget
-7. Final Recommendations
+1. **Trip Summary**
+2. **Flight Information**
+3. **Hotel Suggestions**
+4. **Weather Information**
+5. **Day-by-Day Itinerary**
+6. **Estimated Budget**
+7. **Final Recommendations**
 
 ### MCP Servers (`mcp_client.py` & `custom_weather_mcp_server.py`)
 
-| Server | Transport | Command / Endpoint | Tools Used |
+| Server | Transport | How It Connects | Tools |
 | --- | --- | --- | --- |
 | `tavily` | `streamable_http` | `https://mcp.tavily.com/mcp/?tavilyApiKey=...` | `tavily_search` |
 | `aviationstack` | `stdio` | `uvx aviationstack-mcp` | `list_airports`, `list_airlines` |
 | `weather` | `stdio` | `<python> custom_weather_mcp_server.py` (`FastMCP`) | `get_current_weather`, `get_forecast` |
 
+> **Nice design touch:** `_get_server_tool()` loads **only one tool from the requested server**, so a missing key or error in Weather or AviationStack never breaks Tavily (and vice versa).
+
 ---
 
-## 📁 Project Structure
+## 📁 Project Files at a Glance
 
 ```text
 TripMate_AI/
-├── app.py                        # FastAPI server, API routes, Pydantic schemas, nest_asyncio setup
-├── backend.py                    # LangGraph TravelState, agents, guardrails, routing, PostgresSaver
-├── mcp_client.py                 # MultiServerMCPClient config, isolated tool loaders, destination extractor
-├── custom_weather_mcp_server.py  # Custom FastMCP stdio server wrapping OpenWeather REST APIs
+├── app.py                        # FastAPI server, API routes, request validation, nest_asyncio
+├── backend.py                    # LangGraph state, agents, guardrails, dynamic routing, PostgresSaver
+├── mcp_client.py                 # MultiServerMCPClient setup, isolated tool loader, destination extractor
+├── custom_weather_mcp_server.py  # Custom FastMCP server wrapping OpenWeather REST APIs (metric, 20s timeout)
 ├── templates/
-│   └── index.html                # Main web UI (hero, prompt card, workflow view, HITL review, PDF view)
+│   └── index.html                # Web UI layout (prompt card, execution plan, review card, PDF area)
 ├── static/
-│   ├── script.js                 # API calls, thread persistence (localStorage), markdown & PDF export
-│   └── style.css                 # Responsive dark-mode glassmorphism styling & print rules
-├── requirements.txt              # Pinned Python dependencies
-├── Dockerfile                    # Container image definition (python:3.11-slim)
-├── .dockerignore                 # Docker build exclusions
-├── .gitignore                    # Git exclusions (.env, venvs, caches, etc.)
-├── demo.excalidraw               # Editable architecture diagram (Parts 1–3)
-├── LICENSE                       # Apache License 2.0
-└── README.md                     # Project documentation
+│   ├── script.js                 # Fetch calls, localStorage thread ID, marked & html2pdf.js logic
+│   └── style.css                 # Responsive dark glassmorphism theme + print styles
+├── requirements.txt              # Pinned Python packages
+├── Dockerfile                    # Container setup (python:3.11-slim, port 8000)
+├── .dockerignore                 # Excludes virtual environments from Docker context
+├── .gitignore                    # Excludes .env, caches, venvs, IDE files
+├── demo.excalidraw               # Editable architecture diagrams (Parts 1–3)
+└── LICENSE                       # Apache License 2.0
 ```
 
 ---
 
-## 🛠️ Prerequisites
+## 🚀 Quick Start
 
-- **Python 3.10+** (Docker image uses Python 3.11)
-- **PostgreSQL database** (for LangGraph checkpointing — e.g., Render PostgreSQL, Supabase, Neon, or local Postgres)
-- **[`uv` / `uvx`](https://docs.astral.sh/uv/)** installed and available on `PATH` (required to launch `aviationstack-mcp` via `stdio`)
-- **API Keys**:
-  - [Groq](https://console.groq.com/) (`GROQ_API_KEY`) — LLM inference (`llama-3.3-70b-versatile`)
-  - [Tavily](https://tavily.com/) (`TAVILY_API_KEY`) — live hotel search
-  - [AviationStack](https://aviationstack.com/) (`AVIATION_STACK_API_KEY` or `AVIATIONSTACK_API_KEY`) — airport & airline data
-  - [OpenWeather](https://openweathermap.org/api) (`OPENWEATHER_API_KEY`) — current weather & forecast
+### What You Need
 
----
+- **Python 3.10+**
+- **PostgreSQL database URL** (Render Postgres, Neon, Supabase, or local Postgres)
+- **[`uv` / `uvx`](https://docs.astral.sh/uv/)** on your `PATH` (launches `aviationstack-mcp`)
+- API keys for **[Groq](https://console.groq.com/)**, **[Tavily](https://tavily.com/)**, **[AviationStack](https://aviationstack.com/)**, and **[OpenWeather](https://openweathermap.org/api)**
 
-## ⚙️ Environment Variables
-
-Create a `.env` file in the project root (already ignored by `.gitignore`):
-
-```env
-# Required on startup
-GROQ_API_KEY=your_groq_api_key
-DATABASE_URL=postgresql://user:password@host:5432/dbname?sslmode=require
-
-# Required by individual MCP tools
-TAVILY_API_KEY=your_tavily_api_key
-AVIATION_STACK_API_KEY=your_aviationstack_api_key
-OPENWEATHER_API_KEY=your_openweather_api_key
-```
-
-| Variable | Required | Notes |
-| --- | --- | --- |
-| `GROQ_API_KEY` | Yes (at startup) | Validated when `backend.py` and `mcp_client.py` are imported. |
-| `DATABASE_URL` | Yes (at startup) | If `sslmode=` is absent, `backend.py` automatically appends `sslmode=require`. Checkpointer tables are created via `checkpointer.setup()`. |
-| `TAVILY_API_KEY` | For `hotel_agent` | Passed to the remote Tavily MCP endpoint. |
-| `AVIATION_STACK_API_KEY` | For `flight_agent` | `AVIATIONSTACK_API_KEY` (without underscore) is also accepted as an alias. |
-| `OPENWEATHER_API_KEY` | For `weather_agent` | Passed into the `custom_weather_mcp_server.py` subprocess environment. |
-
-> **Security note:** Never commit `.env` or real API keys to version control.
-
----
-
-## 🚀 Getting Started
-
-### 1. Clone the repository
+### Step 1 — Clone & Enter the Repo
 
 ```bash
 git clone https://github.com/MallaManoj/TripMate_AI.git
 cd TripMate_AI
 ```
 
-### 2. Create and activate a virtual environment
+### Step 2 — Create a Virtual Environment
 
 **macOS / Linux:**
 ```bash
@@ -186,37 +292,45 @@ python -m venv .venv
 .venv\Scripts\Activate.ps1
 ```
 
-### 3. Install dependencies
+### Step 3 — Install Dependencies & Check `uvx`
 
 ```bash
 pip install -r requirements.txt
-```
-
-Verify `uvx` is available (needed for AviationStack MCP):
-
-```bash
 uvx --version
 ```
 
-### 4. Configure `.env`
+### Step 4 — Create a `.env` File
 
-Add your API keys and `DATABASE_URL` as shown in [Environment Variables](#️-environment-variables).
+Create `.env` in the project root (already ignored by `.gitignore`):
 
-### 5. Run the application
+```env
+# Required at startup
+GROQ_API_KEY=your_groq_api_key
+DATABASE_URL=postgresql://user:password@host:5432/dbname?sslmode=require
+
+# Used by individual MCP servers
+TAVILY_API_KEY=your_tavily_api_key
+AVIATION_STACK_API_KEY=your_aviationstack_api_key
+OPENWEATHER_API_KEY=your_openweather_api_key
+```
+
+> **Tip:** Both `AVIATION_STACK_API_KEY` and `AVIATIONSTACK_API_KEY` are accepted. If `DATABASE_URL` doesn't include `sslmode=`, `backend.py` automatically appends `sslmode=require`.
+
+### Step 5 — Start the App
 
 ```bash
-# Option A: run app.py directly (starts Uvicorn with reload=True)
+# Option A: run directly (auto-reload enabled)
 python app.py
 
-# Option B: run via Uvicorn CLI
+# Option B: run with Uvicorn CLI
 uvicorn app:app --reload --host 127.0.0.1 --port 8000
 ```
 
-Open **http://127.0.0.1:8000** in your browser to use the TripMate AI interface.
+Open **http://127.0.0.1:8000** in your browser (interactive API docs are at **http://127.0.0.1:8000/docs**).
 
-### 6. (Optional) Test MCP server connections
+> **Note:** You do **not** need to start `custom_weather_mcp_server.py` manually — `mcp_client.py` spawns it automatically over `stdio` whenever weather tools are needed.
 
-`mcp_client.py` launches `custom_weather_mcp_server.py` automatically as a `stdio` subprocess—you do **not** need to start it separately. To verify every MCP server independently from Python:
+### Optional — Test All MCP Servers Independently
 
 ```bash
 python -c "import asyncio, mcp_client; asyncio.run(mcp_client.get_all_tools())"
@@ -226,45 +340,45 @@ python -c "import asyncio, mcp_client; asyncio.run(mcp_client.get_all_tools())"
 
 ## 🐳 Docker
 
-Build and run with Docker:
-
 ```bash
 docker build -t tripmate-ai .
 docker run --env-file .env -p 8000:8000 tripmate-ai
 ```
 
-Then visit **http://localhost:8000**.
+Visit **http://localhost:8000**.
 
-> **Heads-up:** The bundled `Dockerfile` uses `python:3.11-slim` with `build-essential`, `git`, and `curl`, and does not currently install `uv`/`uvx`. Inside the container, `tavily` and `weather` MCP servers will work as configured, while `flight_agent` (`uvx aviationstack-mcp`) will fall back with an unavailability message unless you install `uv` in the image.
+> **Heads-up:** The current [`Dockerfile`](./Dockerfile) (`python:3.11-slim`) installs `build-essential`, `git`, and `curl`, but does **not** install `uv`/`uvx`. Tavily and Weather MCP servers work out of the box, while `flight_agent` (`uvx aviationstack-mcp`) will fall back unless you install `uv` in the image.
 
 ---
 
 ## 📡 API Reference
 
-Interactive OpenAPI docs are available automatically at `/docs` once the server is running.
-
-### `GET /`
-Serves the TripMate AI web application (`templates/index.html`).
+| Method | Endpoint | Purpose |
+| --- | --- | --- |
+| `GET` | `/` | Serves the TripMate AI web UI |
+| `POST` | `/api/travel` | Starts a planning run and pauses at human approval (or stops if blocked) |
+| `POST` | `/api/travel/approve` | Resumes a paused `thread_id` with approval or revision feedback |
+| `GET` | `/health` | Returns API status and enabled feature flags |
 
 ### `POST /api/travel`
-Starts a new travel-planning graph run and pauses at the Human-in-the-Loop approval step (or ends immediately if blocked by the input guardrail).
 
-**Request body:**
 ```json
 {
-  "message": "Plan a 7-day Japan trip from Dhaka with flights, hotels, and sightseeing under 2 lakhs.",
+  "message": "Plan a 5-day Dubai trip from Dhaka with flights, hotels, and sightseeing.",
   "thread_id": null
 }
 ```
 
-- `thread_id` is optional; if omitted, the backend generates `user_<uuid>`.
-- Returns `400` if `message` is empty/whitespace.
+- `thread_id` is optional (backend generates `user_<uuid>` when omitted).
+- Empty messages return `400 Bad Request`.
 
-**Success response (`200 OK`):**
+<details>
+<summary><b>View full example response</b></summary>
+
 ```json
 {
   "success": true,
-  "thread_id": "user_a1b2c3d4...",
+  "thread_id": "user_a1b2c3d4e5f6...",
   "answer": "<draft itinerary markdown or guardrail refusal>",
   "requires_approval": true,
   "approval_request": "Please review the generated draft itinerary. Approve it to create the final polished plan, or provide feedback for revision.",
@@ -273,12 +387,18 @@ Starts a new travel-planning graph run and pauses at the Human-in-the-Loop appro
   "weather_results": "...",
   "budget_results": "...",
   "itinerary": "...",
-  "selected_agents": ["flight_agent", "hotel_agent", "weather_agent", "budget_agent", "itinerary_agent"],
+  "selected_agents": [
+    "flight_agent",
+    "hotel_agent",
+    "weather_agent",
+    "budget_agent",
+    "itinerary_agent"
+  ],
   "trip_constraints": {
-    "destination": "Japan",
+    "destination": "Dubai",
     "origin": "Dhaka",
-    "duration": "7 days",
-    "budget": "2 lakhs",
+    "duration": "5 days",
+    "budget": "",
     "travel_style": "",
     "special_preferences": []
   },
@@ -291,23 +411,22 @@ Starts a new travel-planning graph run and pauses at the Human-in-the-Loop appro
 }
 ```
 
-### `POST /api/travel/approve`
-Resumes a paused LangGraph thread via `Command(resume=...)` after human review.
+</details>
 
-**Request body:**
+### `POST /api/travel/approve`
+
 ```json
 {
-  "thread_id": "user_a1b2c3d4...",
+  "thread_id": "user_a1b2c3d4e5f6...",
   "approved": false,
-  "feedback": "Reduce hotel cost and add one relaxed free day."
+  "feedback": "Lower the hotel cost and add a relaxed beach day."
 }
 ```
 
-- `approved: true` — polishes and finalizes the draft while keeping its decisions.
-- `approved: false` — requires non-empty `feedback` (returns `400` otherwise) and revises the final plan accordingly.
+- Set `approved: true` to keep the draft's decisions and polish the final response.
+- Set `approved: false` with non-empty `feedback` to revise the plan (`400 Bad Request` if feedback is blank).
 
 ### `GET /health`
-Health check returning service status and enabled features:
 
 ```json
 {
@@ -323,32 +442,42 @@ Health check returning service status and enabled features:
 
 ---
 
-## 🖥️ Web UI Features
+## 🖥️ Web UI Highlights
 
-- **Quick prompts** for instant testing (Japan, Dubai, Thailand, Global Flights)
-- **Keyboard shortcut**: `Ctrl + Enter` to submit a travel request
-- **Execution Plan panel**: displays guardrail status (`Guardrail passed` / `Guardrail blocked`), Supervisor reasoning, and active agent chips
-- **Human-in-the-Loop review card**: approve as-is or submit revision feedback before generating the final plan (prevents starting a new draft while a review is pending)
-- **Export & Share**: formatted Markdown rendering (`marked`), one-click clipboard **Copy**, and **Download PDF** (`ai-travel-plan.pdf`, A4 portrait via `html2pdf.js`)
-- **Thread persistence**: saves the latest `thread_id` in browser `localStorage`
-
----
-
-## 🧩 Implementation Notes
-
-- **Sync-over-async bridge**: `app.py` applies `nest_asyncio.apply()` so synchronous LangGraph agent functions in `backend.py` can call async MCP helpers via `asyncio.run(...)` inside FastAPI.
-- **TLS certificates**: Both `backend.py` and `mcp_client.py` set `SSL_CERT_FILE` and `REQUESTS_CA_BUNDLE` using `certifi.where()` for consistent HTTPS verification across environments.
-- **Per-server MCP isolation**: `mcp_client._get_server_tool()` loads tools only from the requested MCP server so a missing key or broken subprocess on one server doesn't impact the others.
-- **Tests**: Automated test suites are not yet included in this repository; verify behavior via the web UI, `/docs`, `/health`, or `mcp_client.get_all_tools()`.
+- **Quick prompts** — One-click examples for Japan, Dubai, Thailand, and Global Flights
+- **Keyboard shortcut** — Press `Ctrl + Enter` to generate a draft
+- **Execution Plan panel** — Shows guardrail status (`Guardrail passed` / `Guardrail blocked`), Supervisor reasoning, and active agent chips
+- **Review card** — Approve the draft or submit revision feedback before finalizing (locks starting a new draft while a review is pending)
+- **Export options** — Clean Markdown rendering (`marked`), one-click **Copy**, and **Download PDF** (`ai-travel-plan.pdf`, A4 portrait via `html2pdf.js`)
+- **Thread persistence** — Saves the latest `thread_id` in browser `localStorage` under `travel_thread_id`
 
 ---
 
-## 📜 License
+## 🔧 Good to Know / Troubleshooting
 
-This project is licensed under the **Apache License 2.0** — see the [`LICENSE`](./LICENSE) file for details.
+- **Why is `nest_asyncio` used in `app.py`?**
+  The LangGraph node functions in `backend.py` are synchronous and call async MCP helpers with `asyncio.run(...)`. `nest_asyncio.apply()` lets that work smoothly inside FastAPI's running event loop.
+- **Why does `certifi` appear in `backend.py` and `mcp_client.py`?**
+  Both modules point `SSL_CERT_FILE` and `REQUESTS_CA_BUNDLE` to `certifi.where()` to avoid SSL certificate issues on different OS setups.
+- **Flight agent says `uvx was not found`?**
+  Install `uv` (`curl -LsSf https://astral.sh/uv/install.sh | sh` on macOS/Linux or via PowerShell on Windows), reopen your terminal, and verify `uvx --version`.
+- **Database fails on startup?**
+  `backend.py` requires `DATABASE_URL` and calls `checkpointer.setup()` on import. Make sure Postgres is reachable and accepts SSL (or adjust `sslmode=` in `DATABASE_URL` for local Postgres without SSL).
+- **Automated tests?**
+  No automated test suite is included yet. Use the web UI, `/docs`, `/health`, or the standalone `get_all_tools()` command to verify your setup.
+
+---
+
+## 📄 License
+
+Licensed under the **Apache License 2.0**. See [`LICENSE`](./LICENSE) for the full text.
 
 ---
 
 ## 🤝 Contributing
 
-Contributions are welcome! Feel free to open an issue or submit a pull request for bug fixes, new MCP adapters, automated tests, Docker improvements (such as bundling `uv`/`uvx`), or documentation enhancements.
+Issues and pull requests are welcome! Great places to start:
+- Adding `uv`/`uvx` to the [`Dockerfile`](./Dockerfile)
+- Adding unit/integration tests for routing and guardrails
+- Adding new MCP adapters (e.g., trains, visas, currency rates)
+- Improving docs or UI polish
